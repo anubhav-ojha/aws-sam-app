@@ -1,0 +1,16 @@
+{
+  "Comment": "A simple AWS Step Functions state machine that invokes two Lambda functions.",
+  "StartAt": "jsonToexcelState",
+  "States": {
+    "jsonToexcelState": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT_ID:function:jsonToexcel",
+      "Next": "Function2State"
+    },
+    "Function2State": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT_ID:function:function2",
+      "End": true
+    }
+  }
+}

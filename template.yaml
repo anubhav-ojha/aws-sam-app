@@ -1,0 +1,136 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Minimal SAM template — S3, Lambda (python3.12) and a dummy Step Function (Pass state)
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    MemorySize: 128
+
+Resources:
+  MyPythonLayer:
+      Type: AWS::Serverless::LayerVersion
+      Properties:
+        LayerName: pandas-openpyxl-lambda-arm64
+        Description: "Common python libraries for Lambdas"
+        ContentUri: lambda-layer/layer.zip                    # folder containing `python/` subfolder
+        CompatibleRuntimes:
+          - python3.11
+        CompatibleArchitectures:
+          - arm64
+
+  # jsonToexcel: triggered by S3 object-created events
+  jsonToexcel:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.lambda_handler
+      Runtime: python3.11
+      Architectures:
+        - arm64
+      CodeUri: src/lambda_functions/jsonToexcel/
+      Description: "jsonToexcel - triggered by S3 object creation"
+      Events:
+        S3PutEvent:
+          Type: S3
+          Properties:
+            Bucket: !Ref DataStorageBucket
+            Events: s3:ObjectCreated:*
+      # keep only basic execution role to avoid referencing the bucket here (prevents cycle)
+      Policies:
+        - AWSLambdaBasicExecutionRole
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: "arn:aws:s3:::*/*"
+
+
+  # Function2: placeholder lambda (no S3 references)
+  Function2:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.handler
+      CodeUri: src/lambda_functions/function2/
+      Description: "Function2 - placeholder lambda"
+      Policies:
+        - AWSLambdaBasicExecutionRole
+
+  # S3 bucket (logical id is alphanumeric to avoid earlier error)
+  DataStorageBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      Tags:
+        - Key: Project
+          Value: ServerlessDataExtraction
+
+  # Step Functions role (basic logging permissions)
+  StepFunctionsExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - states.amazonaws.com
+            Action:
+              - sts:AssumeRole
+      Path: /
+      Policies:
+        - PolicyName: StepFunctionsBasicExecution
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogDelivery
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: '*'
+
+  # Dummy Step Function (simple Pass state) — deploys without referencing the Lambdas
+  DummyStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      RoleArn: !GetAtt StepFunctionsExecutionRole.Arn
+      DefinitionString: |
+        {
+          "Comment": "Dummy state machine with a single Pass state",
+          "StartAt": "DoNothing",
+          "States": {
+            "DoNothing": {
+              "Type": "Pass",
+              "Result": {"status": "ok"},
+              "End": true
+            }
+          }
+        }
+
+Outputs:
+  jsonToexcelName:
+    Description: "jsonToexcel Name"
+    Value: !Ref jsonToexcel
+
+  jsonToexcelArn:
+    Description: "jsonToexcel ARN"
+    Value: !GetAtt jsonToexcel.Arn
+
+  Function2Name:
+    Description: "Function2 Name"
+    Value: !Ref Function2
+
+  Function2Arn:
+    Description: "Function2 ARN"
+    Value: !GetAtt Function2.Arn
+
+  S3BucketName:
+    Description: "S3 Bucket Name (generated)"
+    Value: !Ref DataStorageBucket
+
+  DummyStateMachineArn:
+    Description: "ARN of the dummy Step Functions state machine"
+    Value: !Ref DummyStateMachine
